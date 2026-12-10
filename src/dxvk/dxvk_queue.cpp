@@ -198,11 +198,15 @@ namespace dxvk {
       if (entry.result == VK_ERROR_DEVICE_LOST && m_checkpoints)
         m_checkpoints->printHangInfo();
 
+      bool doForward = (entry.result == VK_SUCCESS) ||
+        (entry.present.presenter != nullptr && entry.result != VK_ERROR_DEVICE_LOST);
+
+      // On failure, ensure we inform anyone waiting on us
+      if (!doForward && entry.submit.cmdList != nullptr)
+        entry.submit.cmdList->notifyObjects();
+
       // On success, pass it on to the queue thread
       { std::unique_lock<dxvk::mutex> lock(m_mutex);
-
-        bool doForward = (entry.result == VK_SUCCESS) ||
-          (entry.present.presenter != nullptr && entry.result != VK_ERROR_DEVICE_LOST);
 
         if (doForward) {
           m_finishQueue.push(std::move(entry));
@@ -212,6 +216,8 @@ namespace dxvk {
 
           if (m_lastError != VK_ERROR_DEVICE_LOST)
             m_device->waitForIdle();
+
+          m_finishCond.notify_all();
         }
 
         m_submitQueue.pop();
